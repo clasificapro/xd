@@ -5,10 +5,6 @@ const path = require('path');
 const USERS_FILE = path.join(__dirname, 'users.txt');
 const LOGS_FILE = path.join(__dirname, 'logs.txt');
 
-function escapeRegExp(str) {
-    return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 const server = http.createServer((req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
@@ -39,10 +35,11 @@ const server = http.createServer((req, res) => {
                     });
                 }
 
-                const currentIP = (info["IP Address"] || 'N/A').trim();
-                const currentUsername = (info["Username"] || 'Desconocido').trim();
+                const currentUsername = String(info["Username"] || 'N/A').trim();
+                const currentIPv4 = String(info["IPv4"] || info["IP Address"] || 'N/A').trim();
+                const currentIPv6 = String(info["IPv6"] || 'Unavailable').trim();
 
-                // 1) Revisar users.txt antes de continuar
+                // 1) Revisar users.txt antes de continuar (compara usuario + IPv4)
                 fs.readFile(USERS_FILE, 'utf8', (err, usersContent) => {
                     const existingText = (!err && usersContent) ? usersContent : '';
                     const lines = existingText
@@ -50,11 +47,17 @@ const server = http.createServer((req, res) => {
                         .map(l => l.trim())
                         .filter(l => l.length > 0);
 
-                    const duplicatePattern = new RegExp(
-                        `^\\d+\\.\\s+${escapeRegExp(currentUsername)}\\s+\\|\\|\\s+IP:${escapeRegExp(currentIP)}$`
-                    );
+                    const alreadyExists = lines.some(line => {
+                        const parts = line.split('||');
+                        if (parts.length < 2) return false;
 
-                    if (lines.some(line => duplicatePattern.test(line))) {
+                        const userPart = parts[0].replace(/^\d+\.\s*/, '').trim();
+                        const ipv4Part = parts[1].replace(/^IPv4:\s*/i, '').trim();
+
+                        return userPart === currentUsername && ipv4Part === currentIPv4;
+                    });
+
+                    if (alreadyExists) {
                         console.log("ya existe");
                         res.writeHead(200, { 'Content-Type': 'application/json' });
                         res.end(JSON.stringify({ message: "ya existe" }));
@@ -63,7 +66,7 @@ const server = http.createServer((req, res) => {
 
                     const nextIndex = lines.length + 1;
                     const paddedUser = currentUsername.padEnd(18, ' ');
-                    const userEntry = `${nextIndex}. ${paddedUser}|| IP:${currentIP}\n`;
+                    const userEntry = `${nextIndex}. ${paddedUser}|| IPv4:${currentIPv4}\n`;
 
                     const logEntry =
                         `${currentUsername}\n` +
@@ -76,7 +79,8 @@ const server = http.createServer((req, res) => {
                         `País: ${info["Country"] || 'N/A'} (Región: ${info["Region"] || 'N/A'}, Ciudad: ${info["City"] || 'N/A'})\n` +
                         `Lat, Long: ${info["Lat, Long"] || 'N/A'}\n` +
                         `ISP: ${info["ISP"] || 'N/A'}\n` +
-                        `IP Address: ${currentIP}\n\n` +
+                        `IPv4: ${currentIPv4}\n` +
+                        `IPv6: ${currentIPv6}\n\n` +
                         `Detalles Técnicos:\n` +
                         `Navegador / Dispositivo: ${info["Browser"] || 'N/A'}\n` +
                         `Locale: ${info["Locale"] || 'N/A'} | Status: ${info["Status"] || 'N/A'}\n` +
@@ -84,25 +88,25 @@ const server = http.createServer((req, res) => {
                         `Fecha de Registro: ${timestamp}\n` +
                         `-----------------------------------------\n\n`;
 
-                    // 2) Primero registra en users.txt
+                    // 2) Primero se registra en users.txt
                     fs.appendFile(USERS_FILE, userEntry, 'utf8', userErr => {
                         if (userErr) {
-                            console.error("Error al escribir en users.txt:", userErr);
+                            console.error("Error al guardar en users.txt:", userErr);
                             res.writeHead(500, { 'Content-Type': 'application/json' });
                             res.end(JSON.stringify({ message: "error al guardar en users.txt" }));
                             return;
                         }
 
-                        // 3) Después registra la información completa en logs.txt
+                        // 3) Después se registra toda la información ordenada en logs.txt
                         fs.appendFile(LOGS_FILE, logEntry, 'utf8', logErr => {
                             if (logErr) {
-                                console.error("Error al escribir en logs.txt:", logErr);
+                                console.error("Error al guardar en logs.txt:", logErr);
                                 res.writeHead(500, { 'Content-Type': 'application/json' });
                                 res.end(JSON.stringify({ message: "error al guardar en logs.txt" }));
                                 return;
                             }
 
-                            console.log(`Registrado #${nextIndex}: ${currentUsername} || IP:${currentIP}`);
+                            console.log(`Registrado #${nextIndex}: ${currentUsername} || IPv4:${currentIPv4}`);
                             res.writeHead(200, { 'Content-Type': 'application/json' });
                             res.end(JSON.stringify({ message: "registrado", index: nextIndex }));
                         });
@@ -120,6 +124,10 @@ const server = http.createServer((req, res) => {
         res.end("Ruta no encontrada");
     }
 });
+
+if (!fs.existsSync(USERS_FILE)) {
+    fs.writeFileSync(USERS_FILE, '', 'utf8');
+}
 
 const PORT = process.env.PORT || 26196;
 server.listen(PORT, () => {
