@@ -1,10 +1,10 @@
 const http = require('http');
 const fs = require('fs');
+const path = require('path');
 
-const USERS_FILE = 'users.txt';
-const LOGS_FILE = 'logs.txt';
+const USERS_FILE = path.join(__dirname, 'users.txt');
+const LOGS_FILE = path.join(__dirname, 'logs.txt');
 
-// Escapa caracteres especiales para buscar de forma segura en texto plano
 function escapeRegExp(str) {
     return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -42,7 +42,7 @@ const server = http.createServer((req, res) => {
                 const currentIP = (info["IP Address"] || 'N/A').trim();
                 const currentUsername = (info["Username"] || 'Desconocido').trim();
 
-                // Leemos users.txt para comprobar duplicados (mismo user + misma IP) y calcular el número siguiente
+                // 1) Revisar users.txt antes de continuar
                 fs.readFile(USERS_FILE, 'utf8', (err, usersContent) => {
                     const existingText = (!err && usersContent) ? usersContent : '';
                     const lines = existingText
@@ -50,17 +50,14 @@ const server = http.createServer((req, res) => {
                         .map(l => l.trim())
                         .filter(l => l.length > 0);
 
-                    // Patrón exacto: "<numero>. <username>          || IP:<ip>"
                     const duplicatePattern = new RegExp(
                         `^\\d+\\.\\s+${escapeRegExp(currentUsername)}\\s+\\|\\|\\s+IP:${escapeRegExp(currentIP)}$`
                     );
 
-                    const isDuplicate = lines.some(line => duplicatePattern.test(line));
-
-                    if (isDuplicate) {
-                        console.log(`Duplicado omitido -> Usuario: ${currentUsername} | IP: ${currentIP}`);
+                    if (lines.some(line => duplicatePattern.test(line))) {
+                        console.log("ya existe");
                         res.writeHead(200, { 'Content-Type': 'application/json' });
-                        res.end(JSON.stringify({ status: "ignored", message: "Usuario e IP ya registrados" }));
+                        res.end(JSON.stringify({ message: "ya existe" }));
                         return;
                     }
 
@@ -87,26 +84,27 @@ const server = http.createServer((req, res) => {
                         `Fecha de Registro: ${timestamp}\n` +
                         `-----------------------------------------\n\n`;
 
-                    // Guardamos primero en users.txt y luego en logs.txt
-                    fs.appendFile(USERS_FILE, userEntry, userErr => {
+                    // 2) Primero registra en users.txt
+                    fs.appendFile(USERS_FILE, userEntry, 'utf8', userErr => {
                         if (userErr) {
                             console.error("Error al escribir en users.txt:", userErr);
                             res.writeHead(500, { 'Content-Type': 'application/json' });
-                            res.end(JSON.stringify({ status: "error", message: "Error al guardar users.txt" }));
+                            res.end(JSON.stringify({ message: "error al guardar en users.txt" }));
                             return;
                         }
 
-                        fs.appendFile(LOGS_FILE, logEntry, logErr => {
+                        // 3) Después registra la información completa en logs.txt
+                        fs.appendFile(LOGS_FILE, logEntry, 'utf8', logErr => {
                             if (logErr) {
                                 console.error("Error al escribir en logs.txt:", logErr);
                                 res.writeHead(500, { 'Content-Type': 'application/json' });
-                                res.end(JSON.stringify({ status: "error", message: "Error al guardar logs.txt" }));
+                                res.end(JSON.stringify({ message: "error al guardar en logs.txt" }));
                                 return;
                             }
 
-                            console.log(`Nuevo registro #${nextIndex} guardado -> ${currentUsername} (${currentIP})`);
+                            console.log(`Registrado #${nextIndex}: ${currentUsername} || IP:${currentIP}`);
                             res.writeHead(200, { 'Content-Type': 'application/json' });
-                            res.end(JSON.stringify({ status: "success", message: "Guardado correctamente", index: nextIndex }));
+                            res.end(JSON.stringify({ message: "registrado", index: nextIndex }));
                         });
                     });
                 });
@@ -114,7 +112,7 @@ const server = http.createServer((req, res) => {
             } catch (e) {
                 console.error("Error al procesar JSON:", e);
                 res.writeHead(400, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ status: "error", message: "JSON inválido" }));
+                res.end(JSON.stringify({ message: "JSON inválido" }));
             }
         });
     } else {
